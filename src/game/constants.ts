@@ -98,6 +98,7 @@ export const LANDMARKS: Landmark[] = [
   { id: 'loja_centro', name: 'Galeria do Centro', description: 'Lojas de roupa, tecnologia e mercearia', x: 90, z: -18, color: '#22c55e', icon: 'market', zone: 'Centro Comercial' },
   { id: 'loja_oeste', name: 'Mercearia do Povo', description: 'Alimentos e utilidades', x: -90, z: 18, color: '#22c55e', icon: 'market', zone: 'Centro Comercial' },
   { id: 'praca_caramelo', name: 'Praça do Caramelo', description: 'Fonte central, monumento ao Caramelo e rotunda', x: 0, z: 0, color: '#f59e0b', icon: 'fountain', zone: 'Praça do Caramelo' },
+  { id: 'palco_2thumbs', name: 'Palco 2Thumbs', description: 'Capitão Thumb e o Poder da Música', x: 34, z: 51, color: '#a855f7', icon: 'megaphone', zone: 'Praça do Caramelo' },
   { id: 'prefeitura', name: 'Prefeitura Municipal', description: 'Cartório, urna eletrónica e gabinete do prefeito', x: -145, z: -28, color: '#3b82f6', icon: 'cityhall', zone: 'Prefeitura' },
   { id: 'padaria', name: 'Padaria Central', description: 'Fornada quente e vagas de padeiro', x: 135, z: -28, color: '#eab308', icon: 'bread', zone: 'Padaria Central' },
   { id: 'hospital', name: 'Hospital Regional', description: 'Pronto-socorro e recuperação de energia', x: 180, z: -180, color: '#ef4444', icon: 'hospital', zone: 'Hospital Regional' },

@@ -12,6 +12,7 @@ import { TitleScreen } from './components/TitleScreen';
 import { NpcDialogModal } from './components/NpcDialogModal';
 import { HomeBar } from './components/HomeBar';
 import { TravelOverlay, type TravelJob } from './components/TravelOverlay';
+import { HERO_CHANNEL_URL } from './game/hero';
 import { npcLife, type GoTarget } from './services/npcLife';
 import { BANK_INT } from './game/cityExtras';
 import { LotModal } from './components/LotModal';
@@ -35,6 +36,7 @@ import { ShoppingModal } from './components/ShoppingModal';
 import { PetShopModal } from './components/PetShopModal';
 import { liveStore } from './services/liveStore';
 import { multiplayer } from './net/multiplayer';
+import { startCity } from './net/cityLots';
 import { economy } from './services/economy';
 import { ledger } from './data';
 import { BankModal } from './components/BankModal';
@@ -103,9 +105,9 @@ export default function App() {
   const [recording, setRecording] = useState(false);
   const [clean, setClean] = useState(false);
   const [filming, setFilming] = useState(false);
-  const [net, setNet] = useState({ status: multiplayer.status, online: multiplayer.online, room: multiplayer.room, mode: multiplayer.mode });
+  const [net, setNet] = useState({ status: multiplayer.status, online: multiplayer.online, blocked: multiplayer.blocked });
   useEffect(() => multiplayer.onChat((c) => gameState.addChatMessage(c.n || c.h || 'Jogador', c.h || 'jogador', c.text, false)), []);
-  useEffect(() => multiplayer.subscribe(() => setNet({ status: multiplayer.status, online: multiplayer.online, room: multiplayer.room, mode: multiplayer.mode })), []);
+  useEffect(() => multiplayer.subscribe(() => setNet({ status: multiplayer.status, online: multiplayer.online, blocked: multiplayer.blocked })), []);
   const [recFile, setRecFile] = useState<{ url: string; name: string; seconds: number } | null>(null);
   const [industry, setIndustry] = useState<IndustryKind | null>(null);
   const [jobTab, setJobTab] = useState<JobTab>('bakery');
@@ -340,6 +342,7 @@ export default function App() {
       },
       onReady: () => {
         setPhase('playing');
+        void startCity((x, z) => engine.isBuildable(x, z).ok);
         engine.setPaused(panelRef.current !== null);
         engine.setAmbient(gameState.getState().settings.ambient);
         setProgress(100);
@@ -836,6 +839,13 @@ export default function App() {
               setNpcDialog(null);
               if (to.startsWith('jobs:')) { setJobTab(to.slice(5) as JobTab); setPanel('jobs'); return; }
               if (to.startsWith('industry:')) { setIndustry(to.slice(9) as IndustryKind); setPanel('industry'); return; }
+              if (to === 'power:music') {
+                const wait = engineRef.current?.activateMusicPower() ?? 0;
+                if (wait > 0) gameState.toast(`O Capitão Thumb está a afinar. Volta em ${wait} s.`, 'info');
+                else gameState.toast('Poder da Música! A cidade dança e tu corres mais depressa.', 'success');
+                return;
+              }
+              if (to === 'channel:2thumbs') { window.open(HERO_CHANNEL_URL, '_blank', 'noopener'); return; }
               if (to === 'quad') { setPanel('vehicles'); return; }
               if (to === 'usina') { setPanel('usina'); return; }
               if (to.startsWith('cityhall:')) { setHallCity(to.slice(9)); setHallSlot(null); setHallTab('eleicao'); setPanel('cityhall'); return; }
@@ -871,7 +881,7 @@ export default function App() {
           {!filming && net.status !== 'off' && (
             <div className="pointer-events-none absolute left-1/2 top-[max(0.4rem,env(safe-area-inset-top))] z-30 -translate-x-1/2">
               <span className={`rounded-full border-2 px-2.5 py-0.5 text-[10px] font-extrabold ${net.status === 'online' ? 'border-emerald-300/60 bg-emerald-500/20 text-emerald-200' : net.status === 'error' ? 'border-red-300/60 bg-red-500/20 text-red-200' : 'border-slate-400/50 bg-slate-700/60 text-slate-200'}`}>
-                {net.status === 'online' ? (net.mode === 'local' && net.online <= 1 ? 'Sem servidor · só tu' : `Online · ${net.online} jogador${net.online === 1 ? '' : 'es'}`) : net.status === 'error' ? 'Sem multiplayer' : 'A ligar…'}
+                {net.status === 'online' ? (net.online > 1 ? `Online · ${net.online} jogadores` : net.blocked > 0 ? 'A rede bloqueou a ligação · tenta outro Wi-Fi' : 'Online · só tu por agora') : net.status === 'error' ? 'Sem multiplayer' : 'A ligar…'}
               </span>
             </div>
           )}

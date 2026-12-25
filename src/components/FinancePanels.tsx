@@ -1,5 +1,5 @@
 import { useEffect, useReducer, useState } from 'react';
-import { finance } from '../finance';
+import { finance, sendMoney } from '../finance';
 import { FEES, LOANS, AGIOTA_COLLATERAL_LTV, money } from '../finance/catalog';
 import { gameState } from '../services/gameState';
 import { ledger, PLAYER_ACCOUNT } from '../data';
@@ -32,7 +32,7 @@ export function TransferPanel() {
           <input value={amount} onChange={(e) => setAmount(e.target.value.replace(/\D/g, ''))} inputMode="numeric" className={`${input} mt-1`} />
         </label>
         <p className="mt-2 text-[11px] text-slate-400">Comissão {Math.round(FEES.transferPct * 100)}%: <b className="text-amber-300">{money(fee)}</b> · Total debitado <b className="text-amber-300">{money(n + fee)}</b> · Limite diário {money(FEES.transferDailyLimit)} (contas com menos de 24 h: {money(FEES.transferNewAccountDaily)})</p>
-        <Button className="mt-2 w-full" disabled={!to || n < 1} onClick={() => { const r = finance.transfer(to, n); setMsg(r.message); }}>Enviar</Button>
+        <Button className="mt-2 w-full" disabled={!to || n < 1 || msg === 'A enviar…'} onClick={() => { setMsg('A enviar…'); void sendMoney(to, n).then((r) => setMsg(r.message)); }}>Enviar</Button>
         {msg && <p className="mt-2 text-xs font-semibold text-amber-200">{msg}</p>}
       </div>
       <div className={box}>

@@ -26,7 +26,7 @@ Terrenos (250–1800, mais caro perto do centro), carros (900–12.500 + IVA 16%
 Lotes à venda compram-se diretamente. Local personalizado: Telefone → Marcar → Prefeitura → Terreno → comprar (precisa do Alvará de Obra). Máx. 3 marcações, expiram em 24 h, distância mínima de 14 m entre lotes, não se constrói em água, encostas ou estradas. A casa é construída automaticamente após a compra.
 
 ## 6. Concessionária Xique Motors (só do dono)
-Compra/revenda (50%) e catálogo: qualquer jogador compra. Preço, stock e levantamento de caixa: só o dono. A receita vai para `platform:concessionaria`. O dono é definido por `VITE_OWNER_HANDLE` no cliente e, no servidor, pela coluna `players.role = 'owner'` (que só tu alteras no Supabase).
+Compra/revenda (50%) e catálogo: qualquer jogador compra. Preço, stock e levantamento de caixa: só o dono. A receita vai para `platform:concessionaria`. O dono é definido por `OWNER_CODE` em `src/config.ts` (código do jogador, em Telefone → Guardar), nunca pelo @.
 
 ## 7. Monetização
 1. Comissão de transferências (2%).
@@ -39,3 +39,9 @@ Compra/revenda (50%) e catálogo: qualquer jogador compra. Preço, stock e levan
 - **No navegador nada é inviolável.** Quem abre as ferramentas de desenvolvedor consegue alterar o localStorage. O cliente tem: razão assinado (deteta adulteração), tetos de ganho, `cheatMoney` só em modo DEV. Isto trava curiosos, não atacantes.
 - **Proteção real = servidor** (`server/finance.sql`, funções Supabase security definer): o cliente nunca envia valores ganhos nem escreve saldos; o servidor decide pagamentos, aplica cooldowns, limites diários, valida licenças, trava linhas contra corridas (`for update`), e as tabelas ficam sem escrita direta (RLS + revoke). `post_transfer` e `fin_tick_loans` não são chamáveis pelo cliente.
 - Antes de lançar com dinheiro real: ligar o modo servidor, agendar `fin_tick_loans()` a cada minuto (pg_cron), preencher `fin_no_build` com as áreas não edificáveis, e fazer testes de carga.
+
+## 9. Multiplayer sem servidor (`src/net/`)
+- Os navegadores ligam-se diretamente (WebRTC, biblioteca Trystero). Relays públicos só servem para se encontrarem.
+- `identity.ts`: cada jogador tem um par de chaves; `cityLots.ts`: cada casa é assinada pelo dono e copiada por todos.
+- Pagamentos entre jogadores: só contam com confirmação do outro aparelho; máximo recebido de 5.000 X$ por dia.
+- Limites: o saldo continua no aparelho de cada um (não usar com dinheiro real); redes com NAT fechado podem não ligar; as casas só chegam a novos jogadores se houver alguém online que as conheça; os jogadores ligados diretamente conseguem ver o IP uns dos outros; o chat não tem moderação.

@@ -10,7 +10,7 @@ import { LANDMARKS } from '../game/constants';
 export type GoTarget =
   | 'bank' | 'shopping' | 'petshop' | 'avatar' | 'market' | 'prefeitura' | 'map' | 'airport'
   | 'cityhall:savana' | 'cityhall:floresta' | 'cityhall:deserto' | 'cityhall:fazendas' | 'cityhall:veneza' | 'usina'
-  | 'quad' | 'station' | 'port' | 'jobs:bakery' | 'jobs:farm' | 'jobs:fishing' | 'industry:serraria' | 'industry:pedreira' | 'industry:fabrica';
+  | 'quad' | 'power:music' | 'channel:2thumbs' | 'station' | 'port' | 'jobs:bakery' | 'jobs:farm' | 'jobs:fishing' | 'industry:serraria' | 'industry:pedreira' | 'industry:fabrica';
 
 export type Objective =
   | { kind: 'bring'; res: ResourceId; n: number }
@@ -35,6 +35,7 @@ export interface NpcRole {
 }
 
 import { REALM_NPCS } from '../game/realmNpcs';
+import { HERO_CHANNEL, HERO_CHANNEL_URL, HERO_NAME } from '../game/hero';
 
 const REALM_ROLES: Record<string, NpcRole> = Object.fromEntries(
   REALM_NPCS.map((n) => [n.name, { title: n.title, zone: n.zone, greet: [n.greet], go: n.go ? [{ label: n.go.label, to: n.go.to as GoTarget, icon: n.go.icon }] : undefined } as NpcRole]),
@@ -42,6 +43,15 @@ const REALM_ROLES: Record<string, NpcRole> = Object.fromEntries(
 
 export const NPC_ROLES: Record<string, NpcRole> = {
   ...REALM_ROLES,
+  [HERO_NAME]: {
+    title: `Herói da música · ${HERO_CHANNEL}`, zone: 'Palco 2Thumbs',
+    greet: [`Sou o Capitão Thumb, do canal ${HERO_CHANNEL}! O meu poder é o poder da música: quando eu toco, a cidade inteira dança e tu corres mais depressa.`],
+    quest: { title: 'Leva a música ao estádio', text: 'Vai ao Estádio Municipal ver se há espaço para o meu concerto. Depois volta e conta-me.', objective: { kind: 'visit', landmark: 'estadio' }, reward: { money: 120 }, repeatMin: 0 },
+    go: [
+      { label: 'Sentir o Poder da Música', to: 'power:music', icon: 'megaphone' },
+      ...(HERO_CHANNEL_URL ? [{ label: `Ouvir ${HERO_CHANNEL}`, to: 'channel:2thumbs' as GoTarget, icon: 'phone' }] : []),
+    ],
+  },
   'Técnico Raul': {
     title: 'Operador da sala de controlo', zone: 'Usina',
     greet: ['Atenção ao reator: olha o brilho verde e as barras de controlo a subir e a descer. Na consola vês tudo em tempo real.'],

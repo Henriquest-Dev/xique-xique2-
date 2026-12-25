@@ -1,171 +1,227 @@
-// Multiplayer estilo GTA Online: UM mundo partilhado. Todos os jogadores online estão na mesma cidade;
-// cada um só recebe os vizinhos das zonas à sua volta (interesse espacial), e há chat global e contagem de jogadores.
-import { LocalTransport, SupabaseTransport, type Transport } from './transport';
+// =============================================================================
+// Multiplayer sem servidor: os navegadores ligam-se diretamente uns aos outros
+// (WebRTC). Relays públicos só servem para se encontrarem; posições, chat e casas
+// passam de jogador para jogador. Uma única cidade para todos.
+// =============================================================================
+import { getRelaySockets, joinRoom, scale } from 'trystero';
+import { displayHandle, myIdentity, pubOf, signText, verifyText } from './identity';
 
-const CELL = 160;
-const CHAT_CH = 'xx2-chat';
-const LOBBY_CH = 'xx2-lobby';
-const SEND_HZ = 8;
+const APP_ID = 'henriquest-dev.github.io/xique-xique2-';
+const ROOM = 'cidade-1';
+/** ligações diretas por aparelho; acima disto as mensagens saltam de vizinho em vizinho */
+const MAX_DIRECT = 10;
 
 export interface NetAvatar { a: string; st?: string; sk: string; sh: string; pa: string; ha: string; hat: string; fam: string; comp: string; rep: string; rig: string }
 export interface RemoteState { id: string; h: string; n: string; av: NetAvatar; x: number; z: number; r: number; s: number; v: string | null; t: number }
 export interface SelfInfo { h: string; n: string; av: NetAvatar; x: number; z: number; r: number; s: number; v: string | null }
+export interface NetChat { id: string; h: string; n: string; text: string }
+export interface NetPay { from: string; amount: number }
+/** Livro das casas (cityLots.ts): o que tenho, o que falta ao outro, e receber. */
+export interface CityBook { digest: () => Record<string, number>; missing: (d: Record<string, number>) => unknown[]; receive: (r: unknown[]) => void }
 
-const clampNum = (v: unknown, lo: number, hi: number, d = 0) => (typeof v === 'number' && isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d);
-const clean = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/[^\p{L}\p{N}_.\- ]/gu, '').slice(0, max) : '');
+const num = (v: unknown, lo: number, hi: number, d = 0) => (typeof v === 'number' && isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d);
+export const clean = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/[^\p{L}\p{N}_.\- ]/gu, '').slice(0, max) : '');
 /** Caminho de modelo/sprite (ex.: mini/female-a): mantém a barra, mas nunca sai da pasta de recursos. */
 const assetPath = (v: unknown, max: number) => (typeof v === 'string' && v.length <= max && /^[\w-]+(\/[\w-]+)*(\.png)?$/.test(v) ? v : '');
-const color = (v: unknown) => (typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v) ? v : '#888888');
+export const color = (v: unknown, d = '#888888') => (typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v) ? v : d);
 
 /** Valida SEMPRE o que vem da rede: nunca confiar em dados de outros jogadores. */
-export function sanitize(raw: unknown): RemoteState | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const m = raw as Record<string, unknown>;
-  const id = clean(m.id, 40);
-  if (!id) return null;
-  const av = (m.av ?? {}) as Record<string, unknown>;
+export function cleanAvatar(raw: unknown): NetAvatar {
+  const av = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   return {
-    id, h: clean(m.h, 24), n: clean(m.n, 24),
-    av: { a: assetPath(av.a, 64) || 'mini/female-a', st: assetPath(av.st, 64) || undefined, sk: color(av.sk), sh: color(av.sh), pa: color(av.pa), ha: color(av.ha), hat: clean(av.hat, 16) || 'none', fam: clean(av.fam, 12) || 'mini', comp: clean(av.comp, 16) || 'none', rep: clean(av.rep, 12) || '3d', rig: clean(av.rig, 16) || 'humanoid' },
-    x: clampNum(m.x, -1500, 1500), z: clampNum(m.z, -1500, 1500), r: clampNum(m.r, -10, 10), s: clampNum(m.s, 0, 40),
-    v: m.v ? clean(m.v, 24) : null, t: Date.now(),
+    a: assetPath(av.a, 64) || 'mini/female-a', st: assetPath(av.st, 64) || undefined, sk: color(av.sk), sh: color(av.sh), pa: color(av.pa), ha: color(av.ha),
+    hat: clean(av.hat, 16) || 'none', fam: clean(av.fam, 12) || 'mini', comp: clean(av.comp, 16) || 'none', rep: clean(av.rep, 12) || '3d', rig: clean(av.rig, 16) || 'humanoid',
   };
 }
+export function cleanPos(raw: unknown): { x: number; z: number; r: number; s: number; v: string | null } | null {
+  if (!Array.isArray(raw) || typeof raw[0] !== 'number' || typeof raw[1] !== 'number') return null;
+  return { x: num(raw[0], -3000, 3000), z: num(raw[1], -3000, 3000), r: num(raw[2], -10, 10), s: num(raw[3], 0, 40), v: raw[4] ? clean(raw[4], 24) : null };
+}
+const profileText = (userId: string, h: string, n: string) => `xx2-perfil|${userId}|${h}|${n}`;
 
+type Room = ReturnType<typeof joinRoom>;
 type Listener = () => void;
-export interface NetChat { id: string; h: string; n: string; text: string }
+interface Profile { h: string; n: string; av: NetAvatar }
 
 class Multiplayer {
-  readonly selfId = (() => {
-    try { let v = sessionStorage.getItem('xx2_net_id'); if (!v) { v = 'p' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4); sessionStorage.setItem('xx2_net_id', v); } return v; }
-    catch { return 'p' + Math.random().toString(36).slice(2, 12); }
-  })();
-  private transport: Transport | null = null;
-  private remotes = new Map<string, RemoteState>();
+  status: 'off' | 'connecting' | 'online' | 'error' = 'off';
+  error = '';
+  online = 0;
+  /** ligações que a rede do jogador (ou do outro) não deixou fazer */
+  blocked = 0;
+  selfId = '';
+  private room: Room | null = null;
+  private starting: Promise<void> | null = null;
   private listeners = new Set<Listener>();
-  private chatHandlers = new Set<(c: NetChat) => void>();
-  private lastSend = 0; private lastSig = '';
+  private chatFns = new Set<(c: NetChat) => void>();
+  private payFn: ((p: NetPay) => boolean) | null = null;
+  private book: CityBook | null = null;
+  private people = new Map<string, Profile>();
+  private remotes = new Map<string, RemoteState>();
+  private last = new Map<string, number>();
   private rate = new Map<string, { n: number; t: number }>();
-  private chatRate = new Map<string, number>();
-  private myChatAt = 0;
-  private cellKey = '';
-  private watching = false;
-  mode: 'local' | 'supabase' = 'local'; status: 'off' | 'connecting' | 'online' | 'error' = 'off'; error = ''; online = 0; room = 'Xique-Xique';
+  private lastSend = 0;
+  private lastSig = '';
+  private myProfile = '';
+  private syncs = 0;
+  private send: {
+    pos: (d: number[] | (number | string)[], target?: string[]) => void;
+    chat: (d: string) => void;
+    profile: (p: Record<string, unknown>) => void;
+    lots: (d: unknown[], target?: string) => void;
+    want: (d: Record<string, number>, target: string) => void;
+    pay: (amount: number, target: string) => Promise<unknown>;
+  } | null = null;
 
   subscribe(fn: Listener) { this.listeners.add(fn); return () => { this.listeners.delete(fn); }; }
-  onChat(fn: (c: NetChat) => void) { this.chatHandlers.add(fn); return () => { this.chatHandlers.delete(fn); }; }
+  onChat(fn: (c: NetChat) => void) { this.chatFns.add(fn); return () => { this.chatFns.delete(fn); }; }
+  onPay(fn: (p: NetPay) => boolean) { this.payFn = fn; }
   private emit() { this.listeners.forEach((f) => f()); }
   players(): RemoteState[] { return [...this.remotes.values()]; }
+  private count() { this.online = this.room ? Object.keys(this.room.getUsers()).length + 1 : 0; this.emit(); }
+  /** false se o mesmo jogador repetir antes de `ms` */
+  private every(key: string, ms: number) { const now = Date.now(); if (now - (this.last.get(key) ?? 0) < ms) return false; this.last.set(key, now); return true; }
 
-  private makeTransport(): Transport {
-    const env = (import.meta as unknown as { env?: Record<string, string> }).env ?? {};
-    const t = env.VITE_SUPABASE_URL && env.VITE_SUPABASE_ANON_KEY ? new SupabaseTransport(env.VITE_SUPABASE_URL, env.VITE_SUPABASE_ANON_KEY) : new LocalTransport();
-    this.mode = t.mode;
-    return t;
+  /** Entra na rede da cidade (já no ecrã inicial, para mostrar quantos estão online). */
+  start(): Promise<void> {
+    return (this.starting ??= this.connect().catch((e: unknown) => {
+      this.status = 'error'; this.error = e instanceof Error ? e.message : String(e); this.starting = null; this.emit();
+    }));
   }
 
-  /** Ecrã inicial: mostra quantos jogadores estão online agora (sem entrar no mundo). */
-  async watchCount() {
-    if (this.watching || this.status !== 'off') return;
-    this.watching = true;
-    try {
-      this.transport = this.makeTransport();
-      await this.transport.open(LOBBY_CH, this.selfId, () => {}, { track: false, onPresence: (n) => { this.online = n; this.emit(); } });
-    } catch { this.watching = false; }
-  }
-  unwatchCount() { if (this.watching && this.status === 'off') { this.transport?.closeAll(); this.transport = null; this.watching = false; } }
-
-  async start() {
-    if (this.status === 'connecting' || this.status === 'online') return;
-    this.unwatchCount();
+  private async connect() {
+    if (typeof RTCPeerConnection === 'undefined' || !crypto.subtle) throw new Error('Este navegador não suporta ligações diretas.');
     this.status = 'connecting'; this.emit();
-    try {
-      const t = this.makeTransport();
-      this.transport = t;
-      await t.open(LOBBY_CH, this.selfId, () => {}, { track: true, onPresence: (n) => { this.online = Math.max(1, n); this.emit(); } });
-      await t.open(CHAT_CH, this.selfId, (m) => this.onChatMsg(m));
-      this.status = 'online'; this.emit();
-    } catch (e) {
-      this.status = 'error'; this.error = e instanceof Error ? e.message : String(e); this.emit();
-    }
+    const me = await myIdentity();
+    this.selfId = me.userId;
+    const relays = import.meta.env.DEV ? new URLSearchParams(location.search).get('relay') : null;
+    const room = joinRoom({ appId: APP_ID, identity: me, use: [scale({ maxDirectPeers: MAX_DIRECT })], relayConfig: relays ? { urls: [relays] } : { warnOnRelayFailure: false } }, ROOM);
+    this.room = room;
+    const pos = room.makeAction<(number | string)[]>('pos');
+    const chat = room.makeAction<string>('chat');
+    const lots = room.makeAction<any[]>('casas'); // eslint-disable-line @typescript-eslint/no-explicit-any
+    const want = room.makeAction<Record<string, number>>('faltam');
+    const pay = room.makeAction<number, boolean>('pagar', { kind: 'request' });
+    const profile = room.makeUserState<Record<string, unknown> | null>('perfil', null, { maxBytes: 2048 });
+    const quiet = (p: Promise<unknown>) => { void p.catch(() => { /* o outro saiu a meio */ }); };
+    this.send = {
+      pos: (d) => quiet(Promise.resolve(pos.send(d as (number | string)[]))),
+      chat: (d) => quiet(Promise.resolve(chat.send(d))),
+      profile: (p) => quiet(Promise.resolve(profile.set(p as never))),
+      lots: (d, target) => quiet(Promise.resolve(lots.send(d as never, target ? { target } : undefined))),
+      want: (d, target) => quiet(Promise.resolve(want.send(d, { target }))),
+      pay: (amount, target) => pay.request(amount, { target, timeoutMs: 8000 }),
+    };
+
+    room.onUserJoin(({ userId }) => {
+      this.count();
+      // quem chega pede a cidade aos primeiros vizinhos que encontrar
+      if (this.syncs < 3) { this.syncs++; this.askCity(userId); }
+    });
+    room.onUserLeave(({ userId }) => { this.remotes.delete(userId); this.people.delete(userId); this.rate.delete(userId); this.count(); });
+    room.onError((e) => { if (e.code === 'peer-connect-failed') { this.blocked++; this.emit(); } });
+    profile.onChange((p, { userId, self, removed }) => { if (!self && !removed && p) void this.onProfile(userId, p); });
+    pos.onMessage((d, { userId }) => this.onPos(userId, d));
+    chat.onMessage((d, { userId }) => {
+      const p = this.people.get(userId);
+      if (!p || typeof d !== 'string' || !this.every('c' + userId, 800)) return;
+      // eslint-disable-next-line no-control-regex
+      const text = d.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 140);
+      if (text) this.chatFns.forEach((f) => f({ id: userId, h: p.h, n: p.n, text }));
+    });
+    lots.onMessage((d, { userId }) => { if (Array.isArray(d) && this.every('l' + userId, 40)) this.book?.receive(d.slice(0, 40)); });
+    want.onMessage((d, { userId }) => {
+      if (!this.book || !d || typeof d !== 'object' || !this.every('w' + userId, 5000)) return;
+      const all = this.book.missing(d);
+      for (let i = 0; i < all.length; i += 20) window.setTimeout(() => this.send?.lots(all.slice(i, i + 20), userId), (i / 20) * 120);
+    });
+    pay.onRequest((amount, { userId }) => {
+      const p = this.people.get(userId);
+      if (!p || !this.payFn || !Number.isInteger(amount) || amount < 1 || !this.every('p' + userId, 2000)) return false;
+      return this.payFn({ from: p.h, amount });
+    });
+    window.setInterval(() => this.pulse(), 2000);
+    window.addEventListener('pagehide', () => { void room.leave(); });
+    this.pulse();
   }
 
-  stop() {
-    this.transport?.closeAll(); this.transport = null; this.remotes.clear(); this.status = 'off'; this.watching = false; this.cellKey = ''; this.emit();
+  private pulse() {
+    if (!this.room) return;
+    const up = Object.values(getRelaySockets()).some((s) => (s as WebSocket).readyState === 1);
+    const next = up || this.online > 1 ? 'online' : 'connecting';
+    if (next !== this.status) { this.status = next; }
+    this.count();
+    // de vez em quando compara a cidade com um vizinho ao acaso
+    const users = Object.keys(this.room.getUsers());
+    if (users.length && this.every('sync', 60000)) this.askCity(users[Math.floor(Math.random() * users.length)]);
+  }
+  private askCity(userId: string) { if (this.book) this.send?.want(this.book.digest(), userId); }
+  bindCity(book: CityBook) { this.book = book; this.room && Object.keys(this.room.getUsers()).slice(0, 3).forEach((u) => this.askCity(u)); }
+  broadcastLots(records: unknown[]) { if (records.length) this.send?.lots(records); }
+
+  private async onProfile(userId: string, raw: Record<string, unknown>) {
+    const h = clean(raw.h, 30), n = clean(raw.n, 24);
+    if (h !== raw.h || n !== raw.n || typeof raw.pub !== 'string' || typeof raw.sig !== 'string') return;
+    if (!(await verifyText(raw.pub, profileText(userId, h, n), raw.sig))) return;
+    const p = { h: displayHandle(h, raw.pub), n, av: cleanAvatar(raw.av) };
+    this.people.set(userId, p);
+    const r = this.remotes.get(userId);
+    if (r) Object.assign(r, p);
   }
 
-  // ---- chat global --------------------------------------------------------------
-  sendChat(text: string): boolean {
-    const t = this.transport;
-    const clean = text.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 140);
-    if (!t || this.status !== 'online' || !clean) return false;
+  private onPos(userId: string, raw: unknown) {
     const now = Date.now();
-    if (now - this.myChatAt < 1200) return false;            // 1 mensagem por 1,2 s
-    this.myChatAt = now;
-    const me = this.lastSelf;
-    t.send(CHAT_CH, { id: this.selfId, h: me?.h ?? '', n: me?.n ?? '', c: clean });
-    return true;
-  }
-  private onChatMsg(raw: unknown) {
-    const m = raw as { id?: unknown; h?: unknown; n?: unknown; c?: unknown };
-    if (typeof m?.id !== 'string' || m.id === this.selfId || typeof m.c !== 'string') return;
-    const now = Date.now();
-    if (now - (this.chatRate.get(m.id) ?? 0) < 800) return;  // anti-spam do lado de quem recebe
-    this.chatRate.set(m.id, now);
-    const text = m.c.replace(/[\u0000-\u001f]/g, ' ').slice(0, 140);
-    this.chatHandlers.forEach((f) => f({ id: m.id as string, h: clean(m.h, 24), n: clean(m.n, 24), text }));
-  }
-
-  // ---- posições -----------------------------------------------------------------
-  private lastSelf: SelfInfo | null = null;
-  private onMsg(raw: unknown) {
-    const now = Date.now();
-    const id0 = (raw as { id?: unknown })?.id;
-    if (typeof id0 === 'string') {
-      const r = this.rate.get(id0) ?? { n: 0, t: now };
-      if (now - r.t > 1000) { r.n = 0; r.t = now; }
-      if (++r.n > 30) return;
-      this.rate.set(id0, r);
-    }
-    if ((raw as { bye?: boolean })?.bye && typeof id0 === 'string') { this.remotes.delete(id0); this.emit(); return; }
-    const s = sanitize(raw);
-    if (!s || s.id === this.selfId) return;
-    const isNew = !this.remotes.has(s.id);
-    this.remotes.set(s.id, s);
+    const q = this.rate.get(userId) ?? { n: 0, t: now };
+    if (now - q.t > 1000) { q.n = 0; q.t = now; }
+    this.rate.set(userId, q);
+    if (++q.n > 30) return;                                  // anti-spam
+    const p = this.people.get(userId), d = cleanPos(raw);
+    if (!p || !d) return;
+    const isNew = !this.remotes.has(userId);
+    this.remotes.set(userId, { id: userId, ...p, ...d, t: now });
     if (isNew) this.emit();
   }
 
-  /** Chamar todos os frames: troca de zona, envia posição a ~8 Hz, limpa quem sumiu. */
+  /** Chamar todos os frames. Quanto mais gente, menos vezes por segundo cada um envia. */
   tick(self: SelfInfo) {
-    this.lastSelf = self;
-    const t = this.transport;
-    if (this.status !== 'online' || !t) return;
-    const cx = Math.floor(self.x / CELL), cz = Math.floor(self.z / CELL);
-    const key = `${cx}_${cz}`;
-    if (key !== this.cellKey) {
-      this.cellKey = key;
-      const want = new Set<string>();
-      for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) want.add(`xx2-w-${cx + dx}_${cz + dz}`);
-      for (const ch of want) if (!t.has(ch)) { this.worldCh.add(ch); void t.open(ch, this.selfId, (m) => this.onMsg(m)).catch(() => { this.worldCh.delete(ch); }); }
-      // fecha zonas que ficaram longe (mantém o nº de canais por jogador em 9)
-      const mine = (ch: string) => ch.startsWith('xx2-w-');
-      for (const ch of this.openWorldChannels(t)) if (mine(ch) && !want.has(ch)) { t.close(ch); this.worldCh.delete(ch); }
-    }
+    if (!this.send) return;
+    const prof = JSON.stringify([self.h, self.n, self.av]);
+    if (prof !== this.myProfile) { this.myProfile = prof; void this.publishProfile(self); }
     const now = performance.now();
+    const hz = this.online <= 8 ? 8 : Math.max(2, 48 / this.online);
     const sig = `${self.x.toFixed(1)}|${self.z.toFixed(1)}|${self.r.toFixed(2)}|${self.v ?? ''}`;
-    if (now - this.lastSend >= 1000 / SEND_HZ && (sig !== this.lastSig || now - this.lastSend > 1500)) {
+    if (this.online > 1 && now - this.lastSend >= 1000 / hz && (sig !== this.lastSig || now - this.lastSend > 1500)) {
       this.lastSend = now; this.lastSig = sig;
-      t.send(`xx2-w-${cx}_${cz}`, { id: this.selfId, ...self });
+      const f = (v: number) => Math.round(v * 100) / 100;
+      this.send.pos([f(self.x), f(self.z), f(self.r), f(self.s), self.v ?? '']);
     }
     const wall = Date.now(); let changed = false;
-    for (const [id, s] of this.remotes) if (wall - s.t > 6000) { this.remotes.delete(id); changed = true; }
+    for (const [id, s] of this.remotes) if (wall - s.t > 8000) { this.remotes.delete(id); changed = true; }
     if (changed) this.emit();
   }
-  private worldCh = new Set<string>();
-  private openWorldChannels(t: Transport): string[] {
-    const out: string[] = [];
-    for (const ch of this.worldCh) if (t.has(ch)) out.push(ch);
-    return out;
+  private async publishProfile(self: SelfInfo) {
+    const me = await myIdentity();
+    const h = clean(self.h, 30), n = clean(self.n, 24);
+    this.send?.profile({ h, n, av: { ...self.av, st: self.av.st ?? '' }, pub: pubOf(me), sig: await signText(profileText(me.userId, h, n)) });
+  }
+  /** O jogador saiu do mundo 3D, mas continua ligado à cidade. */
+  leaveWorld() { this.remotes.clear(); this.emit(); }
+
+  sendChat(text: string): boolean {
+    const t = text.trim().slice(0, 140);
+    if (!this.send || !t || !this.every('eu', 1200)) return false;
+    this.send.chat(t);
+    return true;
+  }
+
+  /** Jogador online com este @ (para transferências). */
+  findByHandle(h: string): string | null {
+    for (const [id, p] of this.people) if (p.h.toLowerCase() === h) return id;
+    return null;
+  }
+  /** Entrega dinheiro a um jogador online; true só se o outro confirmou. */
+  async pay(userId: string, amount: number): Promise<boolean> {
+    try { return (await this.send?.pay(amount, userId)) === true; } catch { return false; }
   }
 }
 

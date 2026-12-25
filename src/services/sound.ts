@@ -121,6 +121,26 @@ class SoundService {
     this.play({ freq: 990, dur: 0.24, type: 'sine', gain: 0.04, delay: 0.3 });
   }
 
+  /** Tema original do Capitão Thumb: 8 compassos de funk a 112 BPM (baixo, bateria e melodia sintetizados). */
+  public playHeroTheme(): number {
+    this.init();
+    const b = 60 / 112, bars = 8;
+    const roots = [110, 110, 146.83, 130.81];
+    const lead = [0, 3, 5, 7, 10, 7, 5, 3];
+    for (let bar = 0; bar < bars; bar++) {
+      const root = roots[bar % 4], t = bar * 4 * b;
+      for (let q = 0; q < 4; q++) {
+        this.play({ freq: 150, dur: 0.16, type: 'sine', gain: 0.22, glide: 45, delay: t + q * b });
+        if (q % 2 === 1) this.play({ freq: 1900, dur: 0.07, type: 'square', gain: 0.035, glide: 500, delay: t + q * b });
+        this.play({ freq: 6800, dur: 0.03, type: 'square', gain: 0.012, delay: t + (q + 0.5) * b });
+      }
+      [0, 0.75, 1.5, 2.5, 3.25].forEach((o, i) => this.play({ freq: root * (i === 3 ? 1.5 : i === 4 ? 2 : 1), dur: 0.22, type: 'sawtooth', gain: 0.06, delay: t + o * b }));
+      [1, 1.189, 1.498].forEach((r) => { this.play({ freq: root * 2 * r, dur: 0.14, type: 'triangle', gain: 0.035, delay: t + 0.5 * b }); this.play({ freq: root * 2 * r, dur: 0.14, type: 'triangle', gain: 0.035, delay: t + 2 * b }); });
+      if (bar >= 2) lead.forEach((n, i) => { if ((i + bar) % 3 !== 2) this.play({ freq: 440 * 2 ** (n / 12), dur: 0.17, type: 'square', gain: 0.03, delay: t + i * 0.5 * b }); });
+    }
+    return bars * 4 * b;
+  }
+
   public playFootstep() {
     this.init();
     this.play({ freq: 120 + Math.random() * 40, dur: 0.05, type: 'triangle', gain: 0.025 });

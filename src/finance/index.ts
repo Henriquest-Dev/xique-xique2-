@@ -3,7 +3,9 @@ import { ledger, PLAYER_ACCOUNT, cityAccountId, getLedgerCity } from '../data';
 import { gameState } from '../services/gameState';
 import { economy, type LicenseId } from '../services/economy';
 import { Finance, freshFin, type FinState } from './engine';
-import { LAND } from './catalog';
+import { LAND, PLATFORM } from './catalog';
+import { multiplayer } from '../net/multiplayer';
+import { OWNER_CODE } from '../config';
 
 const KEY = 'xx2_fin_v1';
 function load(): FinState {
@@ -21,7 +23,6 @@ function load(): FinState {
 let buildableFn: (x: number, z: number) => { ok: boolean; reason?: string } = () => ({ ok: true });
 export const setBuildable = (fn: typeof buildableFn) => { buildableFn = fn; };
 
-const ownerHandle = (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_OWNER_HANDLE;
 const isDev = Boolean((import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV);
 
 export const finance = new Finance(
@@ -36,11 +37,13 @@ export const finance = new Finance(
       return l ? Math.round(l.price * 0.6 + l.interiorItems.length * 25) : 0;
     },
     hasLicense: (id) => economy.hasLicense(id as LicenseId),
-    isOwner: () => isDev || (!!ownerHandle && gameState.getState().playerHandle === ownerHandle),
+    isOwner: () => isDev || (!!OWNER_CODE && multiplayer.selfId === OWNER_CODE),
     buildable: (x, z) => buildableFn(x, z),
     resolve: (h) => {
       if (!/^[a-z0-9_.]{2,30}$/.test(h)) return null;
       if (h === 'seu_tiago') return null; // o agiota não recebe transferências
+      const peer = multiplayer.findByHandle(h);
+      if (peer) return ledger.ensure(`player:net:${peer}`, 'player', `@${h}`).id;
       for (const id of [`player:${h}`, `npc:${h}`]) if (ledger.account(id)) return id;
       return null;
     },
@@ -57,6 +60,36 @@ export const finance = new Finance(
 export const playerPos = { x: 0, z: 0 };
 
 export { LAND };
+
+/**
+ * Envia dinheiro a um cidadão. Se for um jogador online, só fica pago quando o
+ * aparelho dele confirma; senão o valor e a comissão voltam para a carteira.
+ */
+export async function sendMoney(handle: string, amount: number): Promise<{ ok: boolean; message: string }> {
+  const h = handle.replace(/^@/, '').trim().toLowerCase();
+  const peer = multiplayer.findByHandle(h);
+  const r = finance.transfer(h, amount);
+  if (!r.ok || !peer) return r;
+  if (await multiplayer.pay(peer, Math.floor(amount))) return r;
+  ledger.transfer({ from: `player:net:${peer}`, to: PLAYER_ACCOUNT, amount: Math.floor(amount), category: 'refund', reason: `Devolução: @${h} não recebeu` });
+  ledger.transfer({ from: PLATFORM.revenue, to: PLAYER_ACCOUNT, amount: r.fee, category: 'refund', reason: 'Devolução da comissão' });
+  gameState.setWalletFromLedger(ledger.balance(PLAYER_ACCOUNT));
+  return { ok: false, message: `@${h} não confirmou a receção. O dinheiro voltou para ti.` };
+}
+/** Limite do que se aceita de outros jogadores por dia: um aparelho adulterado não inunda a cidade. */
+const RECEIVE_PER_DAY = 5000;
+multiplayer.onPay(({ from, amount }) => {
+  const day = Math.floor(Date.now() / 86_400_000);
+  let got = { day, total: 0 };
+  try { const s = JSON.parse(localStorage.getItem('xx2_recebido') ?? 'null') as typeof got | null; if (s?.day === day) got = s; } catch { /* começa do zero */ }
+  if (got.total + amount > RECEIVE_PER_DAY) return false;
+  const r = ledger.transfer({ from: 'world:mint', to: PLAYER_ACCOUNT, amount, category: 'transfer', reason: `Recebido de @${from}` });
+  if (!r.ok) return false;
+  try { localStorage.setItem('xx2_recebido', JSON.stringify({ day, total: got.total + amount })); } catch { /* sem espaço */ }
+  gameState.setWalletFromLedger(ledger.balance(PLAYER_ACCOUNT));
+  gameState.toast(`@${from} enviou-te X$ ${amount}.`, 'reward');
+  return true;
+});
 
 gameState.mintGuard = (n) => finance.capMint(n);
 if (isDev) { (window as unknown as Record<string, unknown>).__fin = finance; (window as unknown as Record<string, unknown>).__econ = economy; }

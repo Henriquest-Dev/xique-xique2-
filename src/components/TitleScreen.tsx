@@ -68,11 +68,11 @@ import { multiplayer } from '../net/multiplayer';
 
 function OnlineCount() {
   const [n, setN] = useState(multiplayer.online);
-  useEffect(() => { void multiplayer.watchCount(); const off = multiplayer.subscribe(() => setN(multiplayer.online)); return () => { off(); multiplayer.unwatchCount(); }; }, []);
+  useEffect(() => { void multiplayer.start(); return multiplayer.subscribe(() => setN(multiplayer.online)); }, []);
   return (
     <p className="flex items-center justify-center gap-2 text-sm font-extrabold text-emerald-200">
-      <span className={`h-2.5 w-2.5 rounded-full ${n > 0 ? 'animate-pulse bg-emerald-400' : 'bg-slate-500'}`} />
-      {n > 0 ? `${n} jogador${n === 1 ? '' : 'es'} online agora` : 'Sê o primeiro a entrar na cidade'}
+      <span className={`h-2.5 w-2.5 rounded-full ${n > 1 ? 'animate-pulse bg-emerald-400' : 'bg-slate-500'}`} />
+      {n > 1 ? `${n} jogadores online agora` : 'Sê o primeiro a entrar na cidade'}
     </p>
   );
 }

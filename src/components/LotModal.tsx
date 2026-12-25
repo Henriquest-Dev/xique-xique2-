@@ -43,7 +43,8 @@ export function LotModal({ lot, onClose, onEnter }: Props) {
     timer.current = window.setTimeout(() => {
       // o morador responde conforme a política de visitas (e às vezes não está em casa)
       const rnd = (lot.id * 9301 + Math.floor(Date.now() / 60000) * 49297) % 100;
-      if (rnd < 20) setKnock('away');
+      if (lot.ownerId?.startsWith('net:')) setKnock(lot.visitorAccess === 'public' || (lot.visitorAccess === 'friends' && lot.coResidents.includes(state.playerHandle)) ? 'open' : 'denied');
+      else if (rnd < 20) setKnock('away');
       else if (lot.visitorAccess === 'public') setKnock('open');
       else if (lot.visitorAccess === 'friends' && lot.coResidents.length > 0 && rnd < 50) setKnock('open');
       else setKnock('denied');
@@ -257,7 +258,7 @@ export function LotModal({ lot, onClose, onEnter }: Props) {
                 </div>
               )}
               <p className="mt-2 text-[10px] text-slate-400">
-                Nesta versão os handles são locais (sem servidor); servem para organizar quem tem acesso.
+                Com o acesso em “Amigos”, só estes jogadores conseguem entrar na tua casa.
               </p>
             </div>
           )}

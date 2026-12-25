@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { BarChart3, Car, MapPin, Download, MessageCircle, Send, Settings2, Target, Upload } from 'lucide-react';
+import { multiplayer } from '../net/multiplayer';
 import { gameState } from '../services/gameState';
 import { sound } from '../services/sound';
 import { Button, Modal, Pill, ProgressBar, SectionTitle, money } from './ui';
@@ -257,15 +258,15 @@ export function PhoneModal({ open, onClose, onOpenApp }: Props) {
           <div className="rounded-2xl border border-2 border-[#3c4686]/70 bg-[#10153a] p-3">
             <SectionTitle>Progresso</SectionTitle>
             <p className="text-xs text-slate-400">
-              O jogo guarda automaticamente a cada 20 segundos e ao sair. Podes exportar uma cópia para um ficheiro
-              JSON.
+              O jogo guarda sozinho neste aparelho. Para jogares noutro telemóvel, exporta a tua conta e importa o
+              ficheiro lá. Não partilhes esse ficheiro: quem o tiver entra como tu.
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
               <Button
                 variant="ghost"
                 icon={<Download size={15} />}
                 onClick={() => {
-                  const blob = new Blob([gameState.exportSave()], { type: 'application/json' });
+                  const blob = new Blob([gameState.exportAccount()], { type: 'application/json' });
                   const url = URL.createObjectURL(blob);
                   const link = document.createElement('a');
                   link.href = url;
@@ -274,7 +275,7 @@ export function PhoneModal({ open, onClose, onOpenApp }: Props) {
                   URL.revokeObjectURL(url);
                 }}
               >
-                Exportar save
+                Exportar conta
               </Button>
               <label className="btn-ghost inline-flex cursor-pointer items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold text-slate-200">
                 <Upload size={15} /> Importar
@@ -291,6 +292,12 @@ export function PhoneModal({ open, onClose, onOpenApp }: Props) {
                 />
               </label>
             </div>
+          </div>
+
+          <div className="rounded-2xl border border-2 border-[#3c4686]/70 bg-[#10153a] p-3">
+            <SectionTitle>Código do jogador</SectionTitle>
+            <p className="select-all break-all font-mono text-sm font-bold text-amber-200">{multiplayer.selfId || 'Ainda a ligar…'}</p>
+            <p className="mt-1 text-xs text-slate-400">É a tua identidade na cidade. Podes partilhar este código.</p>
           </div>
 
           <div className="rounded-2xl border border-rose-400/20 bg-rose-400/5 p-3">

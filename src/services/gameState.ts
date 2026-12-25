@@ -285,6 +285,7 @@ class GameStateManager {
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private lastTickNotify = 0;
   private lastFineAt = 0;
+  private frozen = false;
 
   constructor() {
     this.state = this.load();
@@ -334,6 +335,7 @@ class GameStateManager {
   }
 
   public persistNow() {
+    if (this.frozen) return;
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
     } catch (error) {
@@ -544,6 +546,36 @@ class GameStateManager {
     this.scheduleSave();
     this.notify();
   }
+
+  /**
+   * Casa de outro jogador (já verificada em net/cityLots.ts). Usa o lote existente nesse sítio
+   * ou cria um novo; devolve false se o sítio estiver ocupado ou não der para construir.
+   */
+  public applyRemoteLot(x: number, z: number, price: number, data: Partial<LotData>, canBuild: (x: number, z: number) => boolean): boolean {
+    const at = this.state.lots.find((l) => Math.abs(l.x - x) < 1 && Math.abs(l.z - z) < 1);
+    if (at) {
+      if (at.ownerId && at.ownerId !== data.ownerId && !at.ownerId.startsWith('net:')) return false;
+      Object.assign(at, data);
+      return true;
+    }
+    if (this.state.lots.some((l) => Math.hypot(l.x - x, l.z - z) < 11) || !canBuild(x, z)) return false;
+    let id = 100_000 + (Math.abs(Math.imul(Math.round(x) + 4096, 73856093) ^ Math.imul(Math.round(z) + 4096, 19349663)) % 800_000);
+    while (this.state.lots.some((l) => l.id === id)) id += 1;
+    this.state.lots.push({
+      id, sector: 'centro', x, z, width: 12, depth: 12, ownerId: null, ownerName: null, ownerHandle: null, price, hasHouse: true,
+      wallColor: '#f4d6a0', roofColor: '#b5523b', houseStyle: 'colonial', facingAngle: 0, doorPos: [x + 4, 4.0, z], accessPathLength: 3.5,
+      interiorItems: [], visitorAccess: 'public', coResidents: [], purchasedAt: Date.now(), ...data,
+    });
+    return true;
+  }
+  /** O dono vendeu: lote da cidade fica livre; terreno à medida desaparece. */
+  public removeRemoteLot(x: number, z: number) {
+    const lot = this.state.lots.find((l) => Math.abs(l.x - x) < 1 && Math.abs(l.z - z) < 1);
+    if (!lot || !lot.ownerId?.startsWith('net:')) return;
+    if (lot.id >= 1000) this.state.lots = this.state.lots.filter((l) => l !== lot);
+    else Object.assign(lot, { ownerId: null, ownerName: null, ownerHandle: null, hasHouse: false, interiorItems: [], visitorAccess: 'public', purchasedAt: null });
+  }
+  public lotsChanged() { this.scheduleSave(); this.notify(); }
 
   /** Lote devolvido à Prefeitura (venda ou penhora). */
   public releaseLot(lotId: number) {
@@ -1067,7 +1099,7 @@ class GameStateManager {
     if (!text.trim()) return;
     this.addChatMessage(this.state.playerName, this.state.playerHandle, text.trim(), true);
     // Com outros jogadores online a mensagem vai para o chat global; sozinho, os moradores respondem.
-    if (multiplayer.status === 'online' && multiplayer.online > 1) { if (!multiplayer.sendChat(text)) this.toast('Calma! Uma mensagem de cada vez.', 'warning'); return; }
+    if (multiplayer.online > 1) { if (!multiplayer.sendChat(text)) this.toast('Calma! Uma mensagem de cada vez.', 'warning'); return; }
     const replies = [
       'Boa! Passo pela praça daqui a pouco.',
       'A fornada está quase pronta, vem buscar!',
@@ -1428,8 +1460,23 @@ class GameStateManager {
     return JSON.stringify(this.state, null, 2);
   }
 
+  /** Conta completa (chave do jogador, dinheiro, casas) para passar para outro telemóvel. */
+  public exportAccount(): string {
+    this.persistNow();
+    const data: Record<string, string> = {};
+    for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i)!; if (/^(xx|xique)/.test(k)) data[k] = localStorage.getItem(k)!; }
+    return JSON.stringify({ xiqueConta: 1, data });
+  }
+
   public importSave(raw: string): boolean {
     try {
+      const acc = JSON.parse(raw) as { xiqueConta?: number; data?: Record<string, unknown> };
+      if (acc?.xiqueConta === 1 && acc.data && typeof acc.data === 'object') {
+        for (const [k, v] of Object.entries(acc.data)) if (/^(xx|xique)/.test(k) && typeof v === 'string') localStorage.setItem(k, v);
+        this.frozen = true; // não gravar por cima do que acabou de entrar
+        location.reload();
+        return true;
+      }
       this.state = migrate(JSON.parse(raw));
       this.persistNow();
       this.toast('Save importado com sucesso.', 'success');

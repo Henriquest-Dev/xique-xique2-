@@ -6,7 +6,6 @@
 
 import * as THREE from 'three';
 import { gameState } from '../services/gameState';
-import { sound } from '../services/sound';
 import { assets, CORE_ASSETS } from './assetLibrary';
 import { buildWorld, type BuiltWorld, type Collider } from './world';
 import { TrafficSystem } from './traffic';
@@ -14,6 +13,8 @@ import { buildCityExtras, type Extras } from './cityExtras';
 import { LIFE_NPCS } from './mapPoints';
 import { liveStore, SHOPS } from '../services/liveStore';
 import { animateActor, createActor, createCompanion, type Actor } from './actors';
+import { buildHeroStage, dressHero, heroLabel, HERO_MODEL, HERO_NAME, HERO_REACH, HERO_SPOT, HERO_STAGE, MusicFx, POWER_COOLDOWN, POWER_RADIUS, POWER_SECONDS, POWER_SPEED, type HeroStage } from './hero';
+import { sound } from '../services/sound';
 import { multiplayer, type RemoteState } from '../net/multiplayer';
 import { getSurfaceHeight, isWaterAt } from './terrain';
 import { vehicleById, type VehicleDef } from './vehicles';
@@ -79,6 +80,7 @@ interface Npc {
   home?: { x: number; z: number; r: number };
   activity?: string;
   speedMul?: number;
+  dancing?: boolean;
 }
 
 const NPC_NAMES = ['Seu Tiago', 'Dona Maria', 'Jonas Entregador', 'Luana', 'Zé da Manga', 'Professor Beto', 'Carlinhos', 'Dona Rosa'];
@@ -315,6 +317,9 @@ export class GameEngine {
         };
         refreshSigns();
         this.unsubLive = liveStore.subscribe(refreshSigns);
+        this.heroStage = buildHeroStage(this.groundHeight(HERO_STAGE.x, HERO_STAGE.z));
+        this.scene.add(this.heroStage.group, this.musicFx.group);
+        this.world.colliders.push(...this.heroStage.colliders);
       } catch (err) {
         console.warn('extras falharam', err);
       }
@@ -394,6 +399,7 @@ export class GameEngine {
       ...NPC_NAMES.map((name, i) => ({ name, model: NPC_MODELS[i % NPC_MODELS.length], home: null as null | { x: number; z: number; r: number } })),
       ...ZONE_NPCS.map((z) => ({ name: z.name, model: z.model, home: { x: z.x, z: z.z, r: z.r } })),
       ...LIFE_NPCS.map((z) => ({ name: z.name, model: z.model, home: { x: z.x, z: z.z, r: z.r } })),
+      { name: HERO_NAME, model: HERO_MODEL, home: { ...HERO_SPOT, r: 0 } },
       ...SERVICE_NPCS.map((z) => ({ name: z.name, model: z.model, home: { x: z.x, z: z.z, r: z.r } })),
     ];
     for (let i = 0; i < all.length; i += 1) {
@@ -412,18 +418,20 @@ export class GameEngine {
         hatStyle: 'none',
         companionId: 'none',
       });
+      const isHero = nm === HERO_NAME;
+      if (isHero) { dressHero(actor); actor.group.scale.setScalar(1.25); }
       const hm = all[i].home;
       const angle = (i / NPC_NAMES.length) * Math.PI * 2;
       const r = 14 + (i % 4) * 9;
       const x = hm ? hm.x + (Math.random() - 0.5) * hm.r : Math.cos(angle) * r;
       const z = hm ? hm.z + (Math.random() - 0.5) * hm.r : Math.sin(angle) * r;
-      const label = createTextSprite(nm, { scale: 0.008, fontSize: 40 });
-      label.position.y = actor.height + 0.5;
+      const label = isHero ? heroLabel(actor.height) : createTextSprite(nm, { scale: 0.008, fontSize: 40 });
+      if (!isHero) label.position.y = actor.height + 0.5;
       label.userData.isLabel = true;
       actor.group.add(label);
       if (npcLife.role(nm)) {
         const mark = createTextSprite('!', { scale: 0.0085, fontSize: 64, background: 'rgba(245,181,46,0.96)', color: '#3a1d00' });
-        mark.position.y = actor.height + 1.15;
+        mark.position.y = actor.height + (isHero ? 1.55 : 1.15);
         mark.userData.isLabel = true;
         mark.userData.questMark = nm;
         actor.group.add(mark);
@@ -482,6 +490,39 @@ export class GameEngine {
       };
       rec.stop();
     });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Capitão Thumb: Poder da Música (todos dançam, o jogador corre mais)
+  // ---------------------------------------------------------------------------
+  private heroStage: HeroStage | null = null;
+  private musicFx = new MusicFx();
+  private powerLeft = 0;
+  private powerReadyAt = 0;
+
+  /** Ativa o poder. Devolve os segundos que faltam se ainda estiver a recarregar (0 = ativado). */
+  public activateMusicPower(): number {
+    const wait = Math.ceil(this.powerReadyAt - this.elapsed);
+    if (wait > 0) return wait;
+    this.powerLeft = POWER_SECONDS;
+    this.powerReadyAt = this.elapsed + POWER_SECONDS + POWER_COOLDOWN;
+    sound.playHeroTheme();
+    return 0;
+  }
+
+  private updateHero(dt: number) {
+    this.powerLeft = Math.max(0, this.powerLeft - dt);
+    const on = this.powerLeft > 0;
+    this.heroStage?.update(this.elapsed, on ? 1 : 0);
+    this.musicFx.group.position.set(HERO_SPOT.x, this.groundHeight(HERO_SPOT.x, HERO_SPOT.z), HERO_SPOT.z);
+    this.musicFx.update(this.elapsed, on);
+  }
+
+  /** Passo de dança comum a NPCs e jogador; cada um entra com um desfasamento. */
+  private dance(actor: Actor, dt: number, seed: number) {
+    animateActor(actor, dt, 0, false, 0, Math.floor(this.elapsed / 2.1 + seed) % 2 ? 'emote-yes' : 'interact-right');
+    actor.group.position.y += Math.abs(Math.sin(this.elapsed * 5.86 + seed)) * 0.22;
+    actor.group.rotation.y += Math.sin(this.elapsed * 2.93 + seed) * 0.7;
   }
 
   // ---------------------------------------------------------------------------
@@ -890,7 +931,7 @@ export class GameEngine {
     this.world?.dispose();
     this.unsubLive?.();
     this.unsubLots?.();
-    multiplayer.stop();
+    multiplayer.leaveWorld();
     for (const id of [...this.remoteActors.keys()]) this.removeRemote(id);
     this.traffic = null;
     sound.setAmbient(false);
@@ -1221,7 +1262,8 @@ export class GameEngine {
     this.swimming = inWater && !this.vehicle?.def.water;
     const vd = this.vehicle?.def;
     const maxSpeed = vd ? (vd.water ? (inWater ? (running ? vd.run : vd.speed) : 2.5) : inWater ? SWIM : running ? vd.run : vd.speed) : inWater ? SWIM : running ? RUN : WALK;
-    const wanted = Math.hypot(dirX, dirZ) * maxSpeed;
+    const boost = this.powerLeft > 0 && !vd && !inWater ? POWER_SPEED : 1;
+    const wanted = Math.hypot(dirX, dirZ) * maxSpeed * boost;
     this.speed = lerp(this.speed, wanted, Math.min(1, dt * 10));
 
     if (wanted > 0.01) {
@@ -1315,7 +1357,17 @@ export class GameEngine {
         });
       }
     }
+    const party = this.powerLeft > 0;
     for (const n of this.npcs) {
+      n.dancing = party && Math.hypot(n.x - HERO_SPOT.x, n.z - HERO_SPOT.z) < POWER_RADIUS;
+      if (n.name === HERO_NAME) {
+        n.x = HERO_SPOT.x; n.z = HERO_SPOT.z;
+        const dx = this.pos.x - n.x, dz = this.pos.z - n.z;
+        n.heading = Math.hypot(dx, dz) < 25 ? Math.atan2(dx, dz) : 0;
+        if (!party) animateActor(n.actor, dt, 0, false, 0, Math.sin(this.elapsed * 0.6) > 0.55 ? 'emote-yes' : undefined);
+        continue;
+      }
+      if (n.dancing) continue;
       if (n.wait > 0) {
         n.wait -= dt;
         animateActor(n.actor, dt, 0, false);
@@ -1366,6 +1418,7 @@ export class GameEngine {
     for (const n of this.npcs) {
       n.actor.group.position.set(n.x, this.groundHeight(n.x, n.z), n.z);
       n.actor.group.rotation.y = n.heading;
+      if (n.dancing) this.dance(n.actor, dt, n.id.length + n.speed * 7);
     }
   }
 
@@ -1444,6 +1497,7 @@ export class GameEngine {
       }
     };
     for (const lm of LANDMARKS) {
+      if (lm.id === 'palco_2thumbs') continue; // aqui fala-se com o próprio Capitão Thumb
       consider({ kind: 'landmark', title: lm.name, subtitle: lm.description, x: lm.x, z: lm.z, landmarkId: lm.id }, INTERACT_LANDMARK);
     }
     for (const lot of gameState.getState().lots) {
@@ -1474,7 +1528,7 @@ export class GameEngine {
       }
     }
     for (const n of this.npcs) {
-      consider({ kind: 'npc', title: n.name, subtitle: npcLife.role(n.name)?.title ?? 'Conversar', x: n.x, z: n.z, npcId: n.id }, INTERACT_NPC);
+      consider({ kind: 'npc', title: n.name, subtitle: npcLife.role(n.name)?.title ?? 'Conversar', x: n.x, z: n.z, npcId: n.id }, n.name === HERO_NAME ? HERO_REACH : INTERACT_NPC);
     }
     const target = best as WorldTarget | null;
     const key = target ? `${target.kind}:${target.lotId ?? target.landmarkId ?? target.npcId ?? target.boxId}:${target.subtitle}` : '';
@@ -1724,6 +1778,7 @@ export class GameEngine {
     this.updatePointLights(dt);
     this.adaptQuality();
     this.updatePlates(dt);
+    this.updateHero(dt);
     this.updateRemotes(dt);
     if (this.aerial) this.updateAerial(dt); else this.updateCamera(dt);
 

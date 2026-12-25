@@ -33,7 +33,7 @@ function category(id: string, zone: string): (typeof FILTERS)[number]['id'] {
   if (/banco|prefeitura|hospital|praca|estacao|aeroporto/.test(id)) return 'city';
   if (/loja|shopping|mercado|padaria|pets/.test(id)) return 'shop';
   if (/serraria|pedreira|fabrica|porto|fazenda|lagoa|industr/.test(id)) return 'work';
-  if (/parque|discoteca|estadio|xique_park|mirante/.test(id)) return 'fun';
+  if (/parque|discoteca|palco|estadio|xique_park|mirante/.test(id)) return 'fun';
   if (/mata|savana|deserto|morro|fazendas|montanha/.test(id) || /Morro|Savana|Mata|Deserto/.test(zone)) return 'wild';
   return 'city';
 }
