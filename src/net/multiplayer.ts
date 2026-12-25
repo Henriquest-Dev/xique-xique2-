@@ -13,6 +13,8 @@ export interface SelfInfo { h: string; n: string; av: NetAvatar; x: number; z: n
 
 const clampNum = (v: unknown, lo: number, hi: number, d = 0) => (typeof v === 'number' && isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d);
 const clean = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/[^\p{L}\p{N}_.\- ]/gu, '').slice(0, max) : '');
+/** Caminho de modelo/sprite (ex.: mini/female-a): mantém a barra, mas nunca sai da pasta de recursos. */
+const assetPath = (v: unknown, max: number) => (typeof v === 'string' && v.length <= max && /^[\w-]+(\/[\w-]+)*(\.png)?$/.test(v) ? v : '');
 const color = (v: unknown) => (typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v) ? v : '#888888');
 
 /** Valida SEMPRE o que vem da rede: nunca confiar em dados de outros jogadores. */
@@ -24,7 +26,7 @@ export function sanitize(raw: unknown): RemoteState | null {
   const av = (m.av ?? {}) as Record<string, unknown>;
   return {
     id, h: clean(m.h, 24), n: clean(m.n, 24),
-    av: { a: clean(av.a, 48), st: clean(av.st, 24) || undefined, sk: color(av.sk), sh: color(av.sh), pa: color(av.pa), ha: color(av.ha), hat: clean(av.hat, 16) || 'none', fam: clean(av.fam, 12) || 'mini', comp: clean(av.comp, 16) || 'none', rep: clean(av.rep, 12) || '3d', rig: clean(av.rig, 16) || 'humanoid' },
+    av: { a: assetPath(av.a, 64) || 'mini/female-a', st: assetPath(av.st, 64) || undefined, sk: color(av.sk), sh: color(av.sh), pa: color(av.pa), ha: color(av.ha), hat: clean(av.hat, 16) || 'none', fam: clean(av.fam, 12) || 'mini', comp: clean(av.comp, 16) || 'none', rep: clean(av.rep, 12) || '3d', rig: clean(av.rig, 16) || 'humanoid' },
     x: clampNum(m.x, -1500, 1500), z: clampNum(m.z, -1500, 1500), r: clampNum(m.r, -10, 10), s: clampNum(m.s, 0, 40),
     v: m.v ? clean(m.v, 24) : null, t: Date.now(),
   };
